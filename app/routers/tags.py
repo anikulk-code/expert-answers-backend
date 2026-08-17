@@ -16,7 +16,7 @@ router = APIRouter()
 # A single Cosmos "explore-cache" doc is the durable layer across restarts.
 _TAGS_CACHE_TTL_SECONDS = 60 * 24 * 60 * 60
 _EXPLORE_CACHE_ID = "explore-cache"
-_EXPLORE_CACHE_VERSION = 1
+_EXPLORE_CACHE_VERSION = 3
 _tags_cache_lock = threading.Lock()
 _tags_cache: Dict[str, Any] = {"expires_at": 0.0, "payload": None}
 _corpus_lock = threading.Lock()
@@ -33,15 +33,16 @@ _pending_tags_from_doc: Optional[List["TagInfo"]] = None
 # Grouping them here keeps Explore from showing two tags for one idea, and stops
 # questions from becoming unreachable because they were tagged with the variant.
 #
-# Membership rule: a topic earns a place once it has 5+ *answered* questions
-# (those with a video_link -- the only ones Explore shows).
-# Last refreshed: 2026-08-13 (527 docs) via scripts/analyze_topics_from_db.py
+# The list is curated from *answered* questions (those with a video_link -- the
+# only ones Explore shows). Distinct topics generally enter at 5+ questions;
+# closely related raw topics are folded together before applying that guideline.
+# Last refreshed: 2026-08-16 (522 answered docs).
 TOPIC_GROUPS: Dict[str, List[str]] = {
     'Consciousness':        ['consciousness'],
     'Philosophy':           ['philosophy'],
     'Meditation':           ['meditation'],
     'Enlightenment':        ['enlightenment', 'liberation'],
-    'Advaita':              ['advaita'],
+    'Advaita':              ['advaita', 'advaita vedanta'],
     'Karma':                ['karma'],
     'Suffering & Ethics':   ['suffering', 'ethics'],
     'Maya':                 ['maya'],
@@ -52,15 +53,27 @@ TOPIC_GROUPS: Dict[str, List[str]] = {
     'Theology':             ['theology'],
     'God & Devotion':       ['bhakti', 'devotion'],
     'Reality':              ['reality'],
-    'Realization':          ['realization', 'self-realization'],
-    'Reincarnation':        ['reincarnation', 'rebirth'],
+    'Realization':          [
+        'realization', 'self-realization', 'self realization',
+        'intellectual realization',
+    ],
+    'Reincarnation':        [
+        'reincarnation', 'rebirth', 'birth', 'past life', 'past lives',
+        'transmigration', 'afterlife',
+    ],
     'Experience':           ['experience'],
     'Free Will':            ['free will'],
     'Mindfulness':          ['mindfulness'],
-    'Non-Duality':          ['non-duality', 'nondualism', 'nonduality'],
-    'Personal Development': ['personal development'],
+    'Non-Duality':          [
+        'non-duality', 'nondualism', 'nonduality', 'non-dualism',
+        'non-dual knowledge', 'non-dual reality', 'oneness',
+    ],
+    'Personal Development': ['personal development', 'personal growth', 'self-help'],
     'Prayer':               ['prayer'],
-    'Science':              ['science'],
+    'Science':              [
+        'science', 'neuroscience', 'medical science',
+        'modern medical science', 'physiology', 'hormones',
+    ],
     'Spiritual Life':       ['spiritual life'],
     'Spiritual Practice':   ['spiritual practice', 'spiritual practices'],
     'Universe':             ['universe'],
@@ -70,9 +83,33 @@ TOPIC_GROUPS: Dict[str, List[str]] = {
     # Consciousness, Death is not merged with afterlife, Dreams is not merged
     # with waking state.
     'Death':                ['death'],
-    'Dreams':               ['dreams'],
+    'Dreams':               ['dreams', 'dream state', 'lucid dreaming'],
     'Self':                 ['self'],
     'Truth':                ['truth'],
+
+    # Useful clusters promoted out of Other. These labels group narrow raw
+    # topics into concepts people can reasonably browse as one collection.
+    'Daily Life':           [
+        'daily life', 'daily routine', 'daily activities',
+        'everyday activities', 'daily responsibilities', 'work-life balance',
+    ],
+    'Dharma':               ['dharma', 'swadharma', 'sanatana dharma'],
+    'Emotions':             [
+        'fear', 'emotional regulation', 'anger management', 'forgiveness',
+        'inner peace', 'sorrow', 'guilt', 'stress', 'fearlessness',
+        'emotional resilience', 'peace', 'disappointment', 'acceptance',
+        'anger', 'emotions', 'grief', 'negative experiences',
+    ],
+    'Karma Yoga & Service': ['karma yoga', 'service', 'duty', 'action', 'work'],
+    'Knowledge & Ignorance': [
+        'knowledge', 'ignorance', 'intellectual understanding',
+        'self knowledge', 'self-knowledge', 'path of knowledge', 'epistemology',
+    ],
+    'Relationships & Family': ['relationships', 'family life', 'children'],
+    'Religion':             [
+        'religion', 'religions', 'hinduism', 'christianity', 'islam',
+        'religious pluralism', 'interfaith harmony',
+    ],
 }
 
 # Flat set of every grouped topic, for "does this question carry a main tag?"
@@ -118,6 +155,13 @@ def _read_explore_cache_doc(container) -> Optional[Dict]:
             partition_key=_EXPLORE_CACHE_ID,
         )
         ms = (time.monotonic() - t0) * 1000
+        version = doc.get("version") if isinstance(doc, dict) else None
+        if version != _EXPLORE_CACHE_VERSION:
+            print(
+                f"[explore] cache-doc MISS version={version!r} "
+                f"expected={_EXPLORE_CACHE_VERSION} point-read_ms={ms:.0f}"
+            )
+            return None
         items = doc.get("items") if isinstance(doc, dict) else None
         usable = isinstance(items, list)
         if usable:
