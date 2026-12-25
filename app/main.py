@@ -6,7 +6,8 @@ import os
 import threading
 import time
 
-from app.routers import answers, tags
+from app.routers import answers, tags, usage
+from app.services.usage_service import start_usage_tracking
 
 load_dotenv()
 
@@ -25,6 +26,7 @@ def _warm_tags_cache():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    start_usage_tracking()
     threading.Thread(target=_warm_tags_cache, daemon=True).start()
     yield
 
@@ -50,6 +52,7 @@ app.add_middleware(
 # Include routers
 app.include_router(answers.router, prefix="/api", tags=["answers"])
 app.include_router(tags.router, prefix="/api", tags=["tags"])
+app.include_router(usage.router, prefix="/api", tags=["usage"])
 
 @app.get("/")
 async def root():

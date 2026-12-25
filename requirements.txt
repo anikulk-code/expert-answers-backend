@@ -8,3 +8,4 @@ openai==1.109.1
 rank-bm25==0.2.2
 numpy==1.24.3
 azure-cosmos>=4.7.0
+azure-monitor-opentelemetry>=1.6.4
