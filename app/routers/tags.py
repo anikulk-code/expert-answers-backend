@@ -8,6 +8,13 @@ from azure.cosmos import exceptions as cosmos_exceptions
 from app.services.cosmos_service import get_cosmos_container
 from app.services.youtube_service import get_video_thumbnail
 from app.services.llm_service import get_playlist_id
+from app.services.lecture_questions import (
+    LECTURE_TAG,
+    lecture_question_count,
+    lecture_questions_for_explore,
+    lecture_questions_matching,
+    format_lecture_question,
+)
 
 router = APIRouter()
 
@@ -367,6 +374,19 @@ def _compute_tags_from_items(items: List[Dict]) -> List[TagInfo]:
     return tags
 
 
+def _tags_with_lectures(tags: List[TagInfo]) -> List[TagInfo]:
+    """Add the lecture chip without writing it into the Cosmos tag cache."""
+    count = lecture_question_count()
+    if count <= 0:
+        return tags
+    kept = [tag for tag in tags if tag.tag != LECTURE_TAG]
+    other = [tag for tag in kept if tag.tag.lower() == "other"]
+    rest = [tag for tag in kept if tag.tag.lower() != "other"]
+    rest.append(TagInfo(tag=LECTURE_TAG, count=count))
+    rest.sort(key=lambda tag: tag.tag.lower())
+    return rest + other
+
+
 def get_cached_tags() -> List[TagInfo]:
     global _pending_tags_from_doc
 
@@ -411,7 +431,7 @@ async def get_tags():
     t0 = time.monotonic()
     print("[explore] GET /api/tags start")
     try:
-        result = get_cached_tags()
+        result = _tags_with_lectures(get_cached_tags())
         print(
             f"[explore] GET /api/tags done tags={len(result)} "
             f"ms={(time.monotonic() - t0) * 1000:.0f}"
@@ -430,6 +450,9 @@ async def get_tags():
 async def get_questions_by_tag(tag: str, include_thumbnails: bool = Query(False, description="Include thumbnails (slower but better UX)")):
     """Get all questions for a specific tag from the in-memory corpus."""
     tag_lower = tag.lower()
+    if tag_lower == LECTURE_TAG.lower():
+        return lecture_questions_for_explore(include_thumbnails)
+
     items = get_answered_corpus()
     questions = []
 
@@ -494,7 +517,13 @@ async def search_questions_by_topic(query: str, include_thumbnails: bool = Query
         if matches:
             matching_items.append(item)
 
-    return [_format_explore_question(item, include_thumbnails) for item in matching_items]
+    results = [_format_explore_question(item, include_thumbnails) for item in matching_items]
+    for item in lecture_questions_matching(query):
+        thumbnail = None
+        if include_thumbnails and item.get("video_id"):
+            thumbnail = get_video_thumbnail(item["video_id"])
+        results.append(format_lecture_question(item, thumbnail))
+    return results
 
 
 @router.get("/thumbnails/{video_id}")
