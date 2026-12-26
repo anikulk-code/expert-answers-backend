@@ -7,10 +7,17 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# GPT-5.6 Terra balances quality vs cost. Default reasoning_effort=none so it
-# does not think at medium (the API default) on the search hot path.
-OPENAI_CHAT_MODEL = os.getenv("OPENAI_CHAT_MODEL", "gpt-5.6-terra")
-OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "none")
+# GPT-6.3 Astra is the default chat model. Chat Completions accepts
+# reasoning_effort low/medium/high/xhigh (max may 400). Default low so the
+# search hot path stays fast; omitting effort would use medium. Astra rejects none.
+OPENAI_CHAT_MODEL = os.getenv("OPENAI_CHAT_MODEL", "gpt-6.3-astra")
+OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "low")
+
+# Chat Completions docs for gpt-6.3-astra. Map max to xhigh because this
+# client uses Chat Completions, which can reject max with HTTP 400.
+_GPT6_CHAT_EFFORTS = {"low", "medium", "high", "xhigh"}
+# Reasoning tokens count against max_completion_tokens with visible output.
+_REASONING_TOKEN_HEADROOM = 512
 
 # Initialize OpenAI client
 client = None
@@ -26,20 +33,39 @@ def get_openai_client():
     return client
 
 
+def _uses_reasoning_chat_request(model: str) -> bool:
+    """GPT-5.x and GPT-6.x chat models need the reasoning request shape."""
+    return model.startswith("gpt-5") or model.startswith("gpt-6")
+
+
+def resolved_reasoning_effort(model: Optional[str] = None) -> str:
+    """Return a reasoning_effort value the selected chat model accepts."""
+    model = model or OPENAI_CHAT_MODEL
+    effort = (OPENAI_REASONING_EFFORT or "").strip().lower()
+    if model.startswith("gpt-6"):
+        if effort == "max":
+            return "xhigh"
+        if effort in _GPT6_CHAT_EFFORTS:
+            return effort
+        return "low"
+    return effort or "none"
+
+
 def create_chat_completion(messages, max_tokens: int = 300, response_format=None):
     """Chat completion using OPENAI_CHAT_MODEL.
 
-    GPT-5.6 defaults to medium reasoning (slower). We pin effort to none unless
-    OPENAI_REASONING_EFFORT is set. Temperature is omitted for GPT-5.x.
+    GPT-6.3 Astra rejects reasoning_effort=none and defaults to medium if the
+    field is omitted. Pin Chat Completions effort (default low) and omit
+    temperature. GPT-5.x keeps the previous reasoning request shape.
     """
     openai_client = get_openai_client()
     kwargs = {
         "model": OPENAI_CHAT_MODEL,
         "messages": messages,
     }
-    if OPENAI_CHAT_MODEL.startswith("gpt-5"):
-        kwargs["reasoning_effort"] = OPENAI_REASONING_EFFORT
-        kwargs["max_completion_tokens"] = max_tokens
+    if _uses_reasoning_chat_request(OPENAI_CHAT_MODEL):
+        kwargs["reasoning_effort"] = resolved_reasoning_effort(OPENAI_CHAT_MODEL)
+        kwargs["max_completion_tokens"] = max_tokens + _REASONING_TOKEN_HEADROOM
     else:
         kwargs["temperature"] = 0
         kwargs["max_tokens"] = max_tokens
@@ -362,19 +388,15 @@ Example: [42, 156, 203]
 Return only the JSON array, no other text:"""
     
     try:
-        openai_client = get_openai_client()
-        
-        response = openai_client.chat.completions.create(
-            model="gpt-3.5-turbo",
+        response = create_chat_completion(
             messages=[
                 {"role": "system", "content": "You are a helpful assistant that finds related questions. Always return valid JSON arrays."},
                 {"role": "user", "content": prompt}
             ],
-            temperature=0,
-            max_tokens=50
+            max_tokens=50,
         )
         
-        result_text = response.choices[0].message.content.strip()
+        result_text = completion_text(response)
         if result_text.startswith("```"):
             result_text = result_text.split("```")[1]
             if result_text.startswith("json"):
@@ -412,8 +434,6 @@ def get_related_question(user_query: str, matched_questions: List[str]) -> Optio
         return None
     
     try:
-        openai_client = get_openai_client()
-        
         matched_text = "\n".join([f"- {q}" for q in matched_questions[:3]])
         
         prompt = f"""Based on this user question and the answers they found, suggest ONE related question they might want to explore next.
@@ -426,17 +446,15 @@ Answers they found:
 Suggest ONE related question (different from the user's question) that would be a natural follow-up or explore a related aspect.
 Return ONLY the question text, nothing else."""
 
-        response = openai_client.chat.completions.create(
-            model="gpt-3.5-turbo",
+        response = create_chat_completion(
             messages=[
                 {"role": "system", "content": "You are a helpful assistant that suggests related questions. Return only the question text."},
                 {"role": "user", "content": prompt}
             ],
-            temperature=0.7,
-            max_tokens=100
+            max_tokens=100,
         )
         
-        related_q = response.choices[0].message.content.strip()
+        related_q = completion_text(response)
         # Clean up if it has quotes
         related_q = related_q.strip('"').strip("'")
         return related_q if related_q else None
@@ -510,8 +528,6 @@ def check_youtube_video_relevance(user_query: str, video_title: str, video_descr
         Dictionary with 'relevant' (bool) and 'confidence' (float 0-10)
     """
     try:
-        openai_client = get_openai_client()
-        
         description_text = video_description[:500] if video_description else ""  # Limit description length
         
         prompt = f"""Check if this YouTube video is relevant to the user's question.
@@ -555,7 +571,7 @@ Return ONLY the JSON object, no other text:"""
             max_tokens=100,
         )
         
-        result_text = response.choices[0].message.content.strip()
+        result_text = completion_text(response)
         if result_text.startswith("```"):
             result_text = result_text.split("```")[1]
             if result_text.startswith("json"):
@@ -585,9 +601,7 @@ def distill_question_for_search(user_query: str) -> str:
         Distilled search query string
     """
     try:
-        openai_client = get_openai_client()
-        
-        prompt = f"""Extract the essential keywords from this question for a YouTube video search. 
+        prompt = f"""Extract the essential keywords from this question for a YouTube video search.
 Remove filler words and focus on the core topic or concept.
 
 Question: "{user_query}"
@@ -601,17 +615,15 @@ Examples:
 
 Return only the keywords, no other text:"""
 
-        response = openai_client.chat.completions.create(
-            model="gpt-3.5-turbo",
+        response = create_chat_completion(
             messages=[
                 {"role": "system", "content": "You are a helpful assistant that extracts search keywords. Return only the keywords."},
                 {"role": "user", "content": prompt}
             ],
-            temperature=0,
-            max_tokens=30
+            max_tokens=30,
         )
         
-        distilled = response.choices[0].message.content.strip()
+        distilled = completion_text(response)
         # Clean up if it has quotes
         distilled = distilled.strip('"').strip("'").strip()
         return distilled if distilled else user_query
