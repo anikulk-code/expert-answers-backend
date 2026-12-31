@@ -8,28 +8,28 @@ from app.services import llm_service
 
 
 class ChatModelRequestTests(unittest.TestCase):
-    def test_default_chat_model_is_gpt_63_astra(self):
+    def test_default_chat_model_is_gpt_62_sol(self):
         self.assertEqual(
-            os.getenv("OPENAI_CHAT_MODEL", "gpt-6.3-astra"),
+            os.getenv("OPENAI_CHAT_MODEL", "gpt-6.2-sol"),
             llm_service.OPENAI_CHAT_MODEL,
         )
         if "OPENAI_CHAT_MODEL" not in os.environ:
-            self.assertEqual("gpt-6.3-astra", llm_service.OPENAI_CHAT_MODEL)
+            self.assertEqual("gpt-6.2-sol", llm_service.OPENAI_CHAT_MODEL)
 
-    def test_astra_maps_rejected_or_missing_effort_to_low(self):
+    def test_sol_maps_rejected_or_missing_effort_to_low(self):
         with patch.object(llm_service, "OPENAI_REASONING_EFFORT", "none"):
-            self.assertEqual("low", llm_service.resolved_reasoning_effort("gpt-6.3-astra"))
+            self.assertEqual("low", llm_service.resolved_reasoning_effort("gpt-6.2-sol"))
         with patch.object(llm_service, "OPENAI_REASONING_EFFORT", "minimal"):
-            self.assertEqual("low", llm_service.resolved_reasoning_effort("gpt-6.3-astra"))
+            self.assertEqual("low", llm_service.resolved_reasoning_effort("gpt-6.2-sol"))
         with patch.object(llm_service, "OPENAI_REASONING_EFFORT", "max"):
-            self.assertEqual("xhigh", llm_service.resolved_reasoning_effort("gpt-6.3-astra"))
+            self.assertEqual("xhigh", llm_service.resolved_reasoning_effort("gpt-6.2-sol"))
         with patch.object(llm_service, "OPENAI_REASONING_EFFORT", "high"):
-            self.assertEqual("high", llm_service.resolved_reasoning_effort("gpt-6.3-astra"))
+            self.assertEqual("high", llm_service.resolved_reasoning_effort("gpt-6.2-sol"))
 
-    def test_astra_request_omits_temperature_and_none_effort(self):
+    def test_sol_request_omits_temperature_and_none_effort(self):
         client = MagicMock()
         client.chat.completions.create.return_value = SimpleNamespace(choices=[])
-        with patch.object(llm_service, "OPENAI_CHAT_MODEL", "gpt-6.3-astra"), \
+        with patch.object(llm_service, "OPENAI_CHAT_MODEL", "gpt-6.2-sol"), \
                 patch.object(llm_service, "OPENAI_REASONING_EFFORT", "none"), \
                 patch.object(llm_service, "get_openai_client", return_value=client):
             llm_service.create_chat_completion(
@@ -39,7 +39,7 @@ class ChatModelRequestTests(unittest.TestCase):
             )
 
         kwargs = client.chat.completions.create.call_args.kwargs
-        self.assertEqual("gpt-6.3-astra", kwargs["model"])
+        self.assertEqual("gpt-6.2-sol", kwargs["model"])
         self.assertEqual("low", kwargs["reasoning_effort"])
         self.assertEqual(300 + llm_service._REASONING_TOKEN_HEADROOM, kwargs["max_completion_tokens"])
         self.assertNotIn("temperature", kwargs)

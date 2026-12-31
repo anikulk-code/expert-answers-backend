@@ -7,13 +7,15 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# GPT-6.3 Astra is the default chat model. Chat Completions accepts
-# reasoning_effort low/medium/high/xhigh (max may 400). Default low so the
-# search hot path stays fast; omitting effort would use medium. Astra rejects none.
-OPENAI_CHAT_MODEL = os.getenv("OPENAI_CHAT_MODEL", "gpt-6.3-astra")
+# GPT-6.2 Sol is the default chat model. On the eval golden set its matches were
+# close to GPT-6.3 Astra's, with a faster judge step at a quarter of the price.
+# Chat Completions accepts reasoning_effort low/medium/high/xhigh (max may 400).
+# Default low so the search hot path stays fast; omitting effort would use medium.
+# Sol and Astra both reject none.
+OPENAI_CHAT_MODEL = os.getenv("OPENAI_CHAT_MODEL", "gpt-6.2-sol")
 OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "low")
 
-# Chat Completions docs for gpt-6.3-astra. Map max to xhigh because this
+# Efforts used for GPT-6.x chat models. Map max to xhigh because this
 # client uses Chat Completions, which can reject max with HTTP 400.
 _GPT6_CHAT_EFFORTS = {"low", "medium", "high", "xhigh"}
 # Reasoning tokens count against max_completion_tokens with visible output.
@@ -54,7 +56,7 @@ def resolved_reasoning_effort(model: Optional[str] = None) -> str:
 def create_chat_completion(messages, max_tokens: int = 300, response_format=None):
     """Chat completion using OPENAI_CHAT_MODEL.
 
-    GPT-6.3 Astra rejects reasoning_effort=none and defaults to medium if the
+    GPT-6.2 Sol rejects reasoning_effort=none and defaults to medium if the
     field is omitted. Pin Chat Completions effort (default low) and omit
     temperature. GPT-5.x keeps the previous reasoning request shape.
     """
